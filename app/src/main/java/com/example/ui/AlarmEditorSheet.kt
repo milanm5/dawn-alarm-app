@@ -1,7 +1,13 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,11 +82,13 @@ import kotlin.math.roundToInt
 @Composable
 fun AlarmEditorScreen(
     draft: AlarmDraft,
+    preAlarmEnabled: Boolean,
     onUpdateDraft: ((AlarmDraft) -> AlarmDraft) -> Unit,
     onOpenSoundPicker: () -> Unit,
     onTestRing: () -> Unit,
     onDelete: () -> Unit,
     onSave: () -> Unit,
+    onPermissionGranted: () -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -88,6 +96,14 @@ fun AlarmEditorScreen(
     val context = LocalContext.current
     val is24Hour = remember { DateFormat.is24HourFormat(context) }
     var useKeyboardInput by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onPermissionGranted()
+        }
+    }
 
     val timePickerState = rememberTimePickerState(
         initialHour = draft.hour,
@@ -200,7 +216,18 @@ fun AlarmEditorScreen(
                     }
 
                     Button(
-                        onClick = onSave,
+                        onClick = {
+                            if (preAlarmEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!granted) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                            onSave()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp)

@@ -33,10 +33,10 @@ interface AlarmDao {
     @Update
     suspend fun updateAlarms(alarms: List<AlarmEntity>)
 
-    @Query("UPDATE alarms SET enabled = :enabled WHERE id IN (:ids)")
+    @Query("UPDATE alarms SET enabled = :enabled, skippedOccurrenceMillis = 0 WHERE id IN (:ids)")
     suspend fun setEnabledForIds(ids: List<Long>, enabled: Boolean)
 
-    @Query("UPDATE alarms SET repeatDaysMask = :mask WHERE id IN (:ids)")
+    @Query("UPDATE alarms SET repeatDaysMask = :mask, skippedOccurrenceMillis = 0 WHERE id IN (:ids)")
     suspend fun setRepeatMaskForIds(ids: List<Long>, mask: Int)
 
     @Query("UPDATE alarms SET soundUri = :soundUri, soundTitle = :soundTitle, soundSource = :soundSource WHERE id IN (:ids)")

@@ -8,6 +8,7 @@ import com.example.data.AlarmEntity
 import com.example.data.AlarmRepository
 import com.example.data.AlarmSoundOption
 import com.example.data.AlarmTimeCalculator
+import com.example.data.AppSettingsRepository
 import com.example.data.DawnDatabase
 import com.example.data.SoundSource
 import kotlinx.coroutines.flow.first
@@ -28,6 +29,7 @@ class ExampleRobolectricTest {
 
     private lateinit var context: Context
     private lateinit var db: DawnDatabase
+    private lateinit var settingsRepository: AppSettingsRepository
     private lateinit var repository: AlarmRepository
 
     @Before
@@ -36,11 +38,13 @@ class ExampleRobolectricTest {
         db = Room.inMemoryDatabaseBuilder(context, DawnDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        settingsRepository = AppSettingsRepository(context)
         repository = AlarmRepository(
             context = context,
             alarmDao = db.alarmDao(),
             customSoundDao = db.customSoundDao(),
-            scheduler = AlarmScheduler(context)
+            scheduler = AlarmScheduler(context),
+            settingsRepository = settingsRepository
         )
     }
 
@@ -115,5 +119,86 @@ class ExampleRobolectricTest {
         // Bulk disable
         repository.bulkSetEnabled(ids, false)
         assertFalse(repository.alarms.first().any { it.enabled })
+    }
+
+    @Test
+    fun skipAlarmForToday_skipsRepeatingAndDisablesOneTime() = runTest {
+        val repeatingId = repository.upsertAlarm(
+            AlarmEntity(
+                hour = 7,
+                minute = 0,
+                label = "Daily",
+                enabled = true,
+                repeatDaysMask = AlarmTimeCalculator.EVERY_DAY_MASK,
+                soundUri = "android.resource://${context.packageName}/${R.raw.tone_dawn_horizon}",
+                soundTitle = "Dawn Horizon"
+            )
+        )
+        val oneTimeId = repository.upsertAlarm(
+            AlarmEntity(
+                hour = 8,
+                minute = 0,
+                label = "Once",
+                enabled = true,
+                repeatDaysMask = AlarmTimeCalculator.ONCE_MASK,
+                soundUri = "android.resource://${context.packageName}/${R.raw.tone_crisp_bell}",
+                soundTitle = "Crisp Bell"
+            )
+        )
+
+        val skippedRepeating = repository.skipAlarmForToday(repeatingId)!!
+        assertTrue(skippedRepeating.enabled)
+        assertTrue(AlarmTimeCalculator.isCurrentlySkipped(skippedRepeating))
+
+        val resumedRepeating = repository.resumeSkippedAlarm(repeatingId)!!
+        assertFalse(AlarmTimeCalculator.isCurrentlySkipped(resumedRepeating))
+
+        val skippedOneTime = repository.skipAlarmForToday(oneTimeId)!!
+        assertFalse(skippedOneTime.enabled)
+    }
+
+    @Test
+    fun settingsRepository_persistsPreAlarmPreferences() = runTest {
+        val initial = settingsRepository.getSettingsOnce()
+        assertTrue(initial.preAlarmNotificationEnabled)
+        assertEquals(30, initial.preAlarmLeadMinutes)
+
+        settingsRepository.setPreAlarmLeadMinutes(45)
+        settingsRepository.setPreAlarmNotificationEnabled(false)
+
+        val updated = settingsRepository.getSettingsOnce()
+        assertFalse(updated.preAlarmNotificationEnabled)
+        assertEquals(45, updated.preAlarmLeadMinutes)
+        settingsRepository.setPreAlarmLeadMinutes(30)
+        settingsRepository.setPreAlarmNotificationEnabled(true)
+    }
+
+    @Test
+    fun schedulingAlarmWithinLeadWindow_postsPreAlarmNotificationImmediately() = runTest {
+        settingsRepository.setPreAlarmLeadMinutes(30)
+        settingsRepository.setPreAlarmNotificationEnabled(true)
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val cal = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.MINUTE, 15)
+        }
+        val alarmId = repository.upsertAlarm(
+            AlarmEntity(
+                hour = cal.get(java.util.Calendar.HOUR_OF_DAY),
+                minute = cal.get(java.util.Calendar.MINUTE),
+                label = "Quick Reminder",
+                enabled = true,
+                repeatDaysMask = AlarmTimeCalculator.ONCE_MASK,
+                soundUri = "android.resource://${context.packageName}/${R.raw.tone_dawn_horizon}",
+                soundTitle = "Dawn Horizon"
+            )
+        )
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+        assertTrue(shadowNm.allNotifications.isNotEmpty())
+
+        // Disabling or cancelling should clear the pre-alarm notification
+        repository.toggleAlarm(alarmId, false)
+        assertTrue(shadowNm.allNotifications.isEmpty())
     }
 }

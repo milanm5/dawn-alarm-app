@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AssistChip
@@ -156,10 +157,13 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = Triple(currentSoundTarget != null, currentDraft != null, Unit),
+            targetState = listOf(currentSoundTarget != null, currentDraft != null, state.showSettings),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "screen_switcher"
-        ) { (showSoundPicker, showEditor, _) ->
+        ) { flags ->
+            val showSoundPicker = flags[0]
+            val showEditor = flags[1]
+            val showSettings = flags[2]
             when {
                 showSoundPicker && currentSoundTarget != null -> {
                     val selectedUri = when (currentSoundTarget) {
@@ -193,6 +197,7 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
                 showEditor && currentDraft != null -> {
                     AlarmEditorScreen(
                         draft = currentDraft,
+                        preAlarmEnabled = state.appSettings.preAlarmNotificationEnabled,
                         onUpdateDraft = viewModel::updateDraft,
                         onOpenSoundPicker = {
                             viewModel.openSoundPicker(SoundPickerTarget.SingleDraft)
@@ -200,7 +205,21 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
                         onTestRing = viewModel::testRingDraft,
                         onDelete = viewModel::deleteDraftAlarm,
                         onSave = viewModel::saveDraft,
+                        onPermissionGranted = viewModel::rescheduleAll,
                         onClose = viewModel::closeEditor
+                    )
+                }
+
+                showSettings -> {
+                    SettingsScreen(
+                        settings = state.appSettings,
+                        nextAlarm = state.nextAlarm,
+                        snackbarHostState = snackbarHostState,
+                        onTogglePreAlarmEnabled = viewModel::setPreAlarmNotificationEnabled,
+                        onChangeLeadMinutes = viewModel::setPreAlarmLeadMinutes,
+                        onSendPreviewNotification = viewModel::sendPreviewPreAlarmNotification,
+                        onTurnOffAlarmForToday = viewModel::skipAlarmForToday,
+                        onBack = viewModel::closeSettings
                     )
                 }
 
@@ -211,9 +230,11 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
                         onNewAlarm = viewModel::openNewAlarmEditor,
                         onOpenAlarm = viewModel::openEditAlarm,
                         onToggleAlarm = viewModel::toggleAlarmEnabled,
+                        onResumeSkipped = viewModel::resumeSkippedAlarm,
                         onOpenSoundLibrary = {
                             viewModel.openSoundPicker(SoundPickerTarget.LibraryBrowse)
                         },
+                        onOpenSettings = viewModel::openSettings,
                         onEnterBulkEdit = viewModel::enterBulkEditMode,
                         onExitBulkEdit = viewModel::exitBulkEditMode,
                         onToggleSelected = viewModel::toggleSelectedId,
@@ -276,7 +297,9 @@ private fun AlarmDashboardScreen(
     onNewAlarm: () -> Unit,
     onOpenAlarm: (AlarmEntity) -> Unit,
     onToggleAlarm: (AlarmEntity, Boolean) -> Unit,
+    onResumeSkipped: (AlarmEntity) -> Unit,
     onOpenSoundLibrary: () -> Unit,
+    onOpenSettings: () -> Unit,
     onEnterBulkEdit: (Long?) -> Unit,
     onExitBulkEdit: () -> Unit,
     onToggleSelected: (Long) -> Unit,
@@ -379,6 +402,15 @@ private fun AlarmDashboardScreen(
                             Icon(
                                 imageVector = Icons.Rounded.LibraryMusic,
                                 contentDescription = "Manage custom sounds"
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("open_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = stringResource(R.string.settings_title)
                             )
                         }
                         if (state.alarms.isNotEmpty()) {
@@ -546,7 +578,8 @@ private fun AlarmDashboardScreen(
                                         onToggleSelected(alarm.id)
                                     }
                                 },
-                                onToggleEnabled = { enabled -> onToggleAlarm(alarm, enabled) }
+                                onToggleEnabled = { enabled -> onToggleAlarm(alarm, enabled) },
+                                onResumeSkipped = { onResumeSkipped(alarm) }
                             )
                         }
                     }
@@ -721,9 +754,11 @@ private fun AlarmCard(
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit
+    onToggleEnabled: (Boolean) -> Unit,
+    onResumeSkipped: () -> Unit
 ) {
     val formatted = AlarmTimeCalculator.formatTime(alarm.hour, alarm.minute, is24Hour)
+    val isSkippedToday = AlarmTimeCalculator.isCurrentlySkipped(alarm)
     val repeatSummary = AlarmTimeCalculator.formatRepeatSummary(
         alarm.repeatDaysMask,
         alarm.hour,
@@ -895,6 +930,35 @@ private fun AlarmCard(
                                 contentDescription = "Vibration enabled",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                 modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isSkippedToday && !isBulkEditMode) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+                        ) {
+                            Text(
+                                text = "Off for today",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        TextButton(
+                            onClick = onResumeSkipped,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_resume_today),
+                                style = MaterialTheme.typography.labelSmall
                             )
                         }
                     }

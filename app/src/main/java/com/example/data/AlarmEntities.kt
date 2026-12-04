@@ -29,6 +29,7 @@ data class AlarmEntity(
     val gradualVolume: Boolean = true,
     val volumePercent: Int = 85,
     val snoozeMinutes: Int = 10,
+    val skippedOccurrenceMillis: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 )
 

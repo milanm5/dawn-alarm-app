@@ -87,4 +87,36 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun computeNextTriggerMillis_skipsSkippedOccurrenceAndMovesToNextDay() {
+        // Thursday Dec 3, 2026 at 06:30 AM
+        val thursdayEarly = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 3, 6, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val thursdaySeven = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 3, 7, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val next = AlarmTimeCalculator.computeNextTriggerMillis(
+            hour = 7,
+            minute = 0,
+            repeatDaysMask = AlarmTimeCalculator.WEEKDAYS_MASK,
+            nowMillis = thursdayEarly,
+            skippedOccurrenceMillis = thursdaySeven
+        )
+        val cal = Calendar.getInstance().apply { timeInMillis = next }
+        assertEquals(4, cal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(Calendar.FRIDAY, cal.get(Calendar.DAY_OF_WEEK))
+    }
+
+    @Test
+    fun appSettings_defaultsToEnabledAndThirtyMinutes() {
+        val defaults = com.example.data.AppSettings()
+        assertTrue(defaults.preAlarmNotificationEnabled)
+        assertEquals(30, defaults.preAlarmLeadMinutes)
+    }
 }

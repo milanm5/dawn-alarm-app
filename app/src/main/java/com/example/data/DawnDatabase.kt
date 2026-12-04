@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
@@ -12,7 +13,7 @@ import kotlinx.coroutines.launch
 
 @Database(
     entities = [AlarmEntity::class, CustomSoundEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class DawnDatabase : RoomDatabase() {
@@ -23,6 +24,14 @@ abstract class DawnDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: DawnDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE alarms ADD COLUMN skippedOccurrenceMillis INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun getInstance(context: Context): DawnDatabase {
             return INSTANCE ?: synchronized(this) {
                 val appContext = context.applicationContext
@@ -31,6 +40,7 @@ abstract class DawnDatabase : RoomDatabase() {
                     DawnDatabase::class.java,
                     "dawn_alarms.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .addCallback(SeedCallback(appContext))
                     .build()
                     .also { INSTANCE = it }

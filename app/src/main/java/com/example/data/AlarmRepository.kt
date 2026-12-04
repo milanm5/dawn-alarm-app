@@ -10,7 +10,8 @@ class AlarmRepository(
     private val context: Context,
     private val alarmDao: AlarmDao,
     private val customSoundDao: CustomSoundDao,
-    private val scheduler: AlarmScheduler
+    private val scheduler: AlarmScheduler,
+    private val settingsRepository: AppSettingsRepository
 ) {
     val alarms: Flow<List<AlarmEntity>> = alarmDao.observeAlarms()
     val customSounds: Flow<List<CustomSoundEntity>> = customSoundDao.observeCustomSounds()
@@ -18,15 +19,17 @@ class AlarmRepository(
     suspend fun getAlarmById(id: Long): AlarmEntity? = alarmDao.getAlarmById(id)
 
     suspend fun upsertAlarm(alarm: AlarmEntity): Long {
-        val savedId = if (alarm.id == 0L) {
-            alarmDao.insertAlarm(alarm)
+        val clean = alarm.copy(skippedOccurrenceMillis = 0L)
+        val savedId = if (clean.id == 0L) {
+            alarmDao.insertAlarm(clean)
         } else {
-            alarmDao.updateAlarm(alarm)
-            alarm.id
+            alarmDao.updateAlarm(clean)
+            clean.id
         }
-        val persisted = alarm.copy(id = savedId)
+        val persisted = clean.copy(id = savedId)
+        val settings = settingsRepository.getSettingsOnce()
         if (persisted.enabled) {
-            scheduler.schedule(persisted)
+            scheduler.schedule(persisted, settings)
         } else {
             scheduler.cancel(savedId)
         }
@@ -35,9 +38,48 @@ class AlarmRepository(
 
     suspend fun toggleAlarm(alarmId: Long, enabled: Boolean) {
         val existing = alarmDao.getAlarmById(alarmId) ?: return
-        val updated = existing.copy(enabled = enabled)
+        val updated = existing.copy(enabled = enabled, skippedOccurrenceMillis = 0L)
         alarmDao.updateAlarm(updated)
-        if (enabled) scheduler.schedule(updated) else scheduler.cancel(alarmId)
+        val settings = settingsRepository.getSettingsOnce()
+        if (enabled) scheduler.schedule(updated, settings) else scheduler.cancel(alarmId)
+    }
+
+    suspend fun skipAlarmForToday(alarmId: Long, occurrenceMillis: Long? = null): AlarmEntity? {
+        val existing = alarmDao.getAlarmById(alarmId) ?: return null
+        val now = System.currentTimeMillis()
+        val settings = settingsRepository.getSettingsOnce()
+        val updated = if (existing.repeatDaysMask == AlarmTimeCalculator.ONCE_MASK) {
+            existing.copy(enabled = false, skippedOccurrenceMillis = 0L)
+        } else {
+            val targetOccurrence = occurrenceMillis?.takeIf { it > now }
+                ?: AlarmTimeCalculator.computeNextTriggerMillis(
+                    hour = existing.hour,
+                    minute = existing.minute,
+                    repeatDaysMask = existing.repeatDaysMask,
+                    nowMillis = now,
+                    skippedOccurrenceMillis = existing.skippedOccurrenceMillis
+                )
+            existing.copy(skippedOccurrenceMillis = targetOccurrence)
+        }
+        alarmDao.updateAlarm(updated)
+        scheduler.cancelPreAlarmNotification(alarmId)
+        if (updated.enabled) {
+            scheduler.schedule(updated, settings)
+        } else {
+            scheduler.cancel(alarmId)
+        }
+        return updated
+    }
+
+    suspend fun resumeSkippedAlarm(alarmId: Long): AlarmEntity? {
+        val existing = alarmDao.getAlarmById(alarmId) ?: return null
+        val updated = existing.copy(skippedOccurrenceMillis = 0L)
+        alarmDao.updateAlarm(updated)
+        val settings = settingsRepository.getSettingsOnce()
+        if (updated.enabled) {
+            scheduler.schedule(updated, settings)
+        }
+        return updated
     }
 
     suspend fun deleteAlarm(alarm: AlarmEntity) {
@@ -48,9 +90,10 @@ class AlarmRepository(
     suspend fun restoreAlarms(alarms: List<AlarmEntity>) {
         if (alarms.isEmpty()) return
         val restoredIds = alarmDao.insertAlarms(alarms)
+        val settings = settingsRepository.getSettingsOnce()
         alarms.zip(restoredIds).forEach { (alarm, id) ->
             val entity = alarm.copy(id = id)
-            if (entity.enabled) scheduler.schedule(entity)
+            if (entity.enabled) scheduler.schedule(entity, settings)
         }
     }
 
@@ -59,7 +102,8 @@ class AlarmRepository(
         val idList = ids.toList()
         alarmDao.setEnabledForIds(idList, enabled)
         val updated = alarmDao.getAlarmsByIds(idList)
-        scheduler.rescheduleAll(updated)
+        val settings = settingsRepository.getSettingsOnce()
+        scheduler.rescheduleAll(updated, settings)
     }
 
     suspend fun bulkShiftTime(ids: Set<Long>, deltaMinutes: Int) {
@@ -71,10 +115,11 @@ class AlarmRepository(
                 alarm.minute,
                 deltaMinutes
             )
-            alarm.copy(hour = newHour, minute = newMinute)
+            alarm.copy(hour = newHour, minute = newMinute, skippedOccurrenceMillis = 0L)
         }
         alarmDao.updateAlarms(updated)
-        scheduler.rescheduleAll(updated)
+        val settings = settingsRepository.getSettingsOnce()
+        scheduler.rescheduleAll(updated, settings)
     }
 
     suspend fun bulkSetRepeatMask(ids: Set<Long>, mask: Int) {
@@ -82,7 +127,8 @@ class AlarmRepository(
         val idList = ids.toList()
         alarmDao.setRepeatMaskForIds(idList, mask)
         val updated = alarmDao.getAlarmsByIds(idList)
-        scheduler.rescheduleAll(updated)
+        val settings = settingsRepository.getSettingsOnce()
+        scheduler.rescheduleAll(updated, settings)
     }
 
     suspend fun bulkSetSound(ids: Set<Long>, sound: AlarmSoundOption) {
@@ -138,6 +184,7 @@ class AlarmRepository(
 
     suspend fun rescheduleAllEnabledAlarms() {
         val all = alarmDao.getAllAlarmsOnce()
-        scheduler.rescheduleAll(all)
+        val settings = settingsRepository.getSettingsOnce()
+        scheduler.rescheduleAll(all, settings)
     }
 }

@@ -58,6 +58,10 @@ class AlarmService : Service() {
                 val testVolume = intent.getIntExtra(EXTRA_TEST_VOLUME, 85)
                 val testSnooze = intent.getIntExtra(EXTRA_TEST_SNOOZE, 10)
 
+                if (!isTest && alarmId > 0L) {
+                    PreAlarmNotificationHelper.cancel(this, alarmId)
+                }
+
                 ensureChannel()
                 // Post immediate foreground notification to satisfy Android foreground timing guarantees
                 startForeground(

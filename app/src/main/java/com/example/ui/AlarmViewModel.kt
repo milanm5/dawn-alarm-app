@@ -8,10 +8,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DawnApplication
 import com.example.alarm.AlarmService
+import com.example.alarm.PreAlarmNotificationHelper
 import com.example.alarm.SoundPreviewPlayer
 import com.example.data.AlarmEntity
 import com.example.data.AlarmSoundOption
 import com.example.data.AlarmTimeCalculator
+import com.example.data.AppSettings
 import com.example.data.CustomSoundEntity
 import com.example.data.SoundCatalog
 import com.example.data.SoundSource
@@ -74,7 +76,9 @@ data class AlarmUiState(
     val soundPickerTarget: SoundPickerTarget? = null,
     val bulkSheetType: BulkSheetType? = null,
     val playingPreviewUri: String? = null,
-    val canScheduleExactAlarms: Boolean = true
+    val canScheduleExactAlarms: Boolean = true,
+    val appSettings: AppSettings = AppSettings(),
+    val showSettings: Boolean = false
 )
 
 sealed interface UiMessage {
@@ -86,6 +90,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dawnApp = application as DawnApplication
     private val repository = dawnApp.repository
+    private val settingsRepository = dawnApp.settingsRepository
     private val scheduler = dawnApp.scheduler
     private val previewPlayer = SoundPreviewPlayer(application)
 
@@ -98,6 +103,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     private val bulkSheetTypeFlow = MutableStateFlow<BulkSheetType?>(null)
     private val exactAlarmAllowedFlow = MutableStateFlow(scheduler.canScheduleExactAlarms())
     private val clockTickFlow = MutableStateFlow(System.currentTimeMillis())
+    private val showSettingsFlow = MutableStateFlow(false)
 
     private val _messages = MutableSharedFlow<UiMessage>()
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
@@ -113,7 +119,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         bulkSheetTypeFlow,
         previewPlayer.playingUri,
         exactAlarmAllowedFlow,
-        clockTickFlow
+        clockTickFlow,
+        settingsRepository.settingsFlow,
+        showSettingsFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val alarms = values[0] as List<AlarmEntity>
@@ -130,6 +138,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         val playingUri = values[8] as String?
         val exactAllowed = values[9] as Boolean
         val nowMillis = values[10] as Long
+        val appSettings = values[11] as AppSettings
+        val showSettings = values[12] as Boolean
 
         val validIds = alarms.map { it.id }.toSet()
         val cleanedSelected = rawSelected.intersect(validIds)
@@ -141,7 +151,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                     hour = alarm.hour,
                     minute = alarm.minute,
                     repeatDaysMask = alarm.repeatDaysMask,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    skippedOccurrenceMillis = alarm.skippedOccurrenceMillis
                 )
                 Triple(alarm, trigger, AlarmTimeCalculator.formatCountdown(trigger, nowMillis))
             }
@@ -162,7 +173,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             soundPickerTarget = soundTarget,
             bulkSheetType = bulkSheet,
             playingPreviewUri = playingUri,
-            canScheduleExactAlarms = exactAllowed
+            canScheduleExactAlarms = exactAllowed,
+            appSettings = appSettings,
+            showSettings = showSettings
         )
     }.stateIn(
         scope = viewModelScope,
@@ -186,10 +199,94 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         exactAlarmAllowedFlow.value = scheduler.canScheduleExactAlarms()
     }
 
+    fun rescheduleAll() {
+        viewModelScope.launch {
+            repository.rescheduleAllEnabledAlarms()
+        }
+    }
+
     fun toggleAlarmEnabled(alarm: AlarmEntity, enabled: Boolean) {
         viewModelScope.launch {
             repository.toggleAlarm(alarm.id, enabled)
             clockTickFlow.value = System.currentTimeMillis()
+        }
+    }
+
+    fun resumeSkippedAlarm(alarm: AlarmEntity) {
+        viewModelScope.launch {
+            repository.resumeSkippedAlarm(alarm.id)
+            clockTickFlow.value = System.currentTimeMillis()
+            val label = alarm.label.ifBlank { "Alarm" }
+            _messages.emit(UiMessage.Info("Resumed $label for today"))
+        }
+    }
+
+    fun skipAlarmForToday(alarmId: Long, occurrenceMillis: Long? = null) {
+        viewModelScope.launch {
+            val updated = repository.skipAlarmForToday(alarmId, occurrenceMillis)
+            clockTickFlow.value = System.currentTimeMillis()
+            if (updated != null) {
+                val label = updated.label.ifBlank { "Alarm" }
+                _messages.emit(UiMessage.Info("Turned off $label for today"))
+            }
+        }
+    }
+
+    // --- Settings & Pre-Alarm Notification ---
+
+    fun openSettings() {
+        showSettingsFlow.value = true
+    }
+
+    fun closeSettings() {
+        showSettingsFlow.value = false
+    }
+
+    fun setPreAlarmNotificationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setPreAlarmNotificationEnabled(enabled)
+            repository.rescheduleAllEnabledAlarms()
+        }
+    }
+
+    fun setPreAlarmLeadMinutes(minutes: Int) {
+        viewModelScope.launch {
+            settingsRepository.setPreAlarmLeadMinutes(minutes)
+            repository.rescheduleAllEnabledAlarms()
+        }
+    }
+
+    fun sendPreviewPreAlarmNotification() {
+        val state = uiState.value
+        val next = state.nextAlarm
+        val targetAlarm = next?.alarm ?: AlarmEntity(
+            id = -1L,
+            hour = 7,
+            minute = 0,
+            label = "Morning Wakeup",
+            enabled = true,
+            repeatDaysMask = AlarmTimeCalculator.WEEKDAYS_MASK,
+            soundUri = SoundCatalog.defaultSound(getApplication()).uriString,
+            soundTitle = "Dawn Horizon"
+        )
+        val occurrenceMillis = next?.triggerMillis ?: AlarmTimeCalculator.computeNextTriggerMillis(
+            hour = targetAlarm.hour,
+            minute = targetAlarm.minute,
+            repeatDaysMask = targetAlarm.repeatDaysMask
+        )
+        val posted = PreAlarmNotificationHelper.showUpcomingNotification(
+            context = getApplication(),
+            alarm = targetAlarm,
+            occurrenceMillis = occurrenceMillis,
+            leadMinutes = state.appSettings.preAlarmLeadMinutes,
+            isPreview = true
+        )
+        viewModelScope.launch {
+            if (posted) {
+                _messages.emit(UiMessage.Info("Preview notification sent to status bar"))
+            } else {
+                _messages.emit(UiMessage.Info("Enable notification permission to preview in status bar"))
+            }
         }
     }
 

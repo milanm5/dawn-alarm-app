@@ -53,10 +53,17 @@ object AlarmTimeCalculator {
         hour: Int,
         minute: Int,
         repeatDaysMask: Int,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        skippedOccurrenceMillis: Long = 0L
     ): Long {
+        val effectiveNow = if (skippedOccurrenceMillis > nowMillis) {
+            skippedOccurrenceMillis
+        } else {
+            nowMillis
+        }
+
         val candidate = Calendar.getInstance().apply {
-            timeInMillis = nowMillis
+            timeInMillis = effectiveNow
             set(Calendar.HOUR_OF_DAY, hour)
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
@@ -64,7 +71,7 @@ object AlarmTimeCalculator {
         }
 
         if (repeatDaysMask == ONCE_MASK) {
-            if (candidate.timeInMillis <= nowMillis) {
+            if (candidate.timeInMillis <= effectiveNow) {
                 candidate.add(Calendar.DAY_OF_YEAR, 1)
             }
             return candidate.timeInMillis
@@ -74,13 +81,28 @@ object AlarmTimeCalculator {
             val check = (candidate.clone() as Calendar).apply {
                 add(Calendar.DAY_OF_YEAR, offsetDays)
             }
-            if (check.timeInMillis <= nowMillis) continue
+            if (check.timeInMillis <= effectiveNow) continue
             val dayBit = calendarDayToBit(check.get(Calendar.DAY_OF_WEEK))
             if (isDaySelected(repeatDaysMask, dayBit)) {
                 return check.timeInMillis
             }
         }
         return candidate.timeInMillis + 24L * 60L * 60L * 1000L
+    }
+
+    fun isCurrentlySkipped(
+        alarm: AlarmEntity,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!alarm.enabled || alarm.skippedOccurrenceMillis <= nowMillis) return false
+        val unskippedNext = computeNextTriggerMillis(
+            hour = alarm.hour,
+            minute = alarm.minute,
+            repeatDaysMask = alarm.repeatDaysMask,
+            nowMillis = nowMillis,
+            skippedOccurrenceMillis = 0L
+        )
+        return unskippedNext <= alarm.skippedOccurrenceMillis
     }
 
     fun formatCountdown(triggerMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {

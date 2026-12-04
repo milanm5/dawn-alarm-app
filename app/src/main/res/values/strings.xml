@@ -46,4 +46,16 @@
     <string name="bulk_selected_count">%1$d selected</string>
     <string name="bulk_delete_title">Delete %1$d alarms?</string>
     <string name="bulk_delete_message">Selected alarms will be permanently removed and unscheduled.</string>
+    <string name="notification_upcoming_channel_name">Upcoming Alarms</string>
+    <string name="notification_upcoming_channel_desc">Heads-up reminders before an alarm rings</string>
+    <string name="pre_alarm_notif_title">Upcoming alarm • %1$s</string>
+    <string name="pre_alarm_notif_body">%1$s rings in %2$d min</string>
+    <string name="action_turn_off_today">Turn off for today</string>
+    <string name="action_resume_today">Resume today</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_pre_alarm_title">Upcoming alarm notification</string>
+    <string name="settings_pre_alarm_desc">Show a heads-up notification before an alarm rings</string>
+    <string name="settings_lead_time_title">Notify before alarm</string>
+    <string name="settings_preview_title">Notification Preview</string>
+    <string name="settings_preview_send">Preview in Status Bar</string>
 </resources>
