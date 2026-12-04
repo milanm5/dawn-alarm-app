@@ -1,0 +1,90 @@
+package com.example
+
+import com.example.data.AlarmTimeCalculator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class ExampleUnitTest {
+
+    @Test
+    fun shiftHourMinute_wrapsAcrossMidnight() {
+        assertEquals(0 to 10, AlarmTimeCalculator.shiftHourMinute(23, 50, 20))
+        assertEquals(23 to 40, AlarmTimeCalculator.shiftHourMinute(0, 10, -30))
+        assertEquals(8 to 15, AlarmTimeCalculator.shiftHourMinute(7, 45, 30))
+    }
+
+    @Test
+    fun computeNextTriggerMillis_oneTimeAlarmMovesToTomorrowIfPast() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 4, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val triggerPast = AlarmTimeCalculator.computeNextTriggerMillis(
+            hour = 9,
+            minute = 30,
+            repeatDaysMask = AlarmTimeCalculator.ONCE_MASK,
+            nowMillis = now
+        )
+        val triggerCal = Calendar.getInstance().apply { timeInMillis = triggerPast }
+        assertEquals(5, triggerCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(9, triggerCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, triggerCal.get(Calendar.MINUTE))
+
+        val triggerLaterToday = AlarmTimeCalculator.computeNextTriggerMillis(
+            hour = 14,
+            minute = 15,
+            repeatDaysMask = AlarmTimeCalculator.ONCE_MASK,
+            nowMillis = now
+        )
+        val todayCal = Calendar.getInstance().apply { timeInMillis = triggerLaterToday }
+        assertEquals(4, todayCal.get(Calendar.DAY_OF_MONTH))
+        assertTrue(triggerLaterToday > now)
+    }
+
+    @Test
+    fun computeNextTriggerMillis_weekdaysSkipsWeekend() {
+        // 2026-12-04 is Friday 10:00 AM
+        val fridayMorning = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 4, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        // Weekday 07:00 AM after Friday 10:00 AM must land on Monday Dec 7
+        val nextMonday = AlarmTimeCalculator.computeNextTriggerMillis(
+            hour = 7,
+            minute = 0,
+            repeatDaysMask = AlarmTimeCalculator.WEEKDAYS_MASK,
+            nowMillis = fridayMorning
+        )
+        val cal = Calendar.getInstance().apply { timeInMillis = nextMonday }
+        assertEquals(Calendar.MONDAY, cal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(7, cal.get(Calendar.DAY_OF_MONTH))
+    }
+
+    @Test
+    fun formatRepeatSummary_returnsReadablePresets() {
+        assertEquals(
+            "Weekdays",
+            AlarmTimeCalculator.formatRepeatSummary(AlarmTimeCalculator.WEEKDAYS_MASK, 7, 0)
+        )
+        assertEquals(
+            "Weekends",
+            AlarmTimeCalculator.formatRepeatSummary(AlarmTimeCalculator.WEEKENDS_MASK, 9, 0)
+        )
+        assertEquals(
+            "Every day",
+            AlarmTimeCalculator.formatRepeatSummary(AlarmTimeCalculator.EVERY_DAY_MASK, 8, 0)
+        )
+        assertEquals(
+            "Mon, Wed",
+            AlarmTimeCalculator.formatRepeatSummary(
+                AlarmTimeCalculator.MON_BIT or AlarmTimeCalculator.WED_BIT,
+                8,
+                0
+            )
+        )
+    }
+}

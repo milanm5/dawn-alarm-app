@@ -1,0 +1,6 @@
+{
+  "name": "Dawn",
+  "description": "Intuitive phone alarm clock with bulk editing and custom alarm sounds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
