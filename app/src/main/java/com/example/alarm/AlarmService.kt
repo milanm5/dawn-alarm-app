@@ -19,9 +19,13 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.example.DawnApplication
 import com.example.R
+import com.example.data.AccentColor
 import com.example.data.AlarmEntity
+import com.example.data.AlarmIntensity
 import com.example.data.AlarmTimeCalculator
+import com.example.data.DismissChallenge
 import com.example.data.SoundCatalog
+import com.example.ui.theme.accentNotificationArgb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,11 +40,14 @@ class AlarmService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var fadeJob: Job? = null
+    private var autoSilenceJob: Job? = null
     private var vibrator: Vibrator? = null
 
     private var activeAlarmId: Long = -1L
     private var activeSnoozeMinutes: Int = 10
     private var activeIsTest: Boolean = false
+    private var activeDeleteAfterDismiss: Boolean = false
+    private var activeDismissChallenge: DismissChallenge = DismissChallenge.NONE
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,6 +64,9 @@ class AlarmService : Service() {
                 val testGradual = intent.getBooleanExtra(EXTRA_TEST_GRADUAL, true)
                 val testVolume = intent.getIntExtra(EXTRA_TEST_VOLUME, 85)
                 val testSnooze = intent.getIntExtra(EXTRA_TEST_SNOOZE, 10)
+                val testAutoSilence = intent.getIntExtra(EXTRA_TEST_AUTO_SILENCE, 10)
+                val testChallenge = intent.getStringExtra(EXTRA_TEST_DISMISS_CHALLENGE)
+                val testIntensity = intent.getStringExtra(EXTRA_TEST_INTENSITY)
 
                 if (!isTest && alarmId > 0L) {
                     PreAlarmNotificationHelper.cancel(this, alarmId)
@@ -71,7 +81,9 @@ class AlarmService : Service() {
                         soundTitle = testSoundTitle ?: "Alarm ringing",
                         alarmId = alarmId,
                         snoozeMinutes = testSnooze,
-                        isTest = isTest
+                        isTest = isTest,
+                        dismissChallenge = DismissChallenge.fromWire(testChallenge),
+                        accentColor = AccentColor.AMBER
                     )
                 )
 
@@ -80,6 +92,9 @@ class AlarmService : Service() {
                     val alarm: AlarmEntity? = withContext(Dispatchers.IO) {
                         if (alarmId > 0L) app.repository.getAlarmById(alarmId) else null
                     }
+                    val settings = runCatching {
+                        withContext(Dispatchers.IO) { app.settingsRepository.getSettingsOnce() }
+                    }.getOrNull()
 
                     val resolvedLabel = when {
                         isTest -> testLabel.ifBlank { "Test Alarm" }
@@ -100,10 +115,26 @@ class AlarmService : Service() {
                     val resolvedGradual = if (isTest) testGradual else (alarm?.gradualVolume ?: true)
                     val resolvedVolume = if (isTest) testVolume else (alarm?.volumePercent ?: 85)
                     val resolvedSnooze = if (isTest) testSnooze else (alarm?.snoozeMinutes ?: 10)
+                    val resolvedAutoSilence = if (isTest) {
+                        testAutoSilence
+                    } else {
+                        alarm?.autoSilenceMinutes ?: 10
+                    }
+                    val resolvedChallenge = DismissChallenge.fromWire(
+                        if (isTest) testChallenge else alarm?.dismissChallenge
+                    )
+                    val resolvedIntensity = AlarmIntensity.fromWire(
+                        if (isTest) testIntensity else alarm?.intensity
+                    )
 
                     activeAlarmId = alarm?.id ?: alarmId
                     activeSnoozeMinutes = resolvedSnooze
                     activeIsTest = isTest
+                    activeDismissChallenge = resolvedChallenge
+                    activeDeleteAfterDismiss = !isTest &&
+                        alarm != null &&
+                        alarm.repeatDaysMask == AlarmTimeCalculator.ONCE_MASK &&
+                        alarm.deleteAfterRinging
 
                     if (!isTest && alarm != null) {
                         withContext(Dispatchers.IO) {
@@ -123,7 +154,9 @@ class AlarmService : Service() {
                             soundTitle = resolvedSoundTitle,
                             alarmId = activeAlarmId,
                             snoozeMinutes = activeSnoozeMinutes,
-                            isTest = isTest
+                            isTest = isTest,
+                            dismissChallenge = resolvedChallenge,
+                            accentColor = settings?.accentColor ?: AccentColor.AMBER
                         )
                     )
 
@@ -132,20 +165,24 @@ class AlarmService : Service() {
                         label = resolvedLabel,
                         soundTitle = resolvedSoundTitle,
                         snoozeMinutes = activeSnoozeMinutes,
-                        isTest = isTest
+                        isTest = isTest,
+                        dismissChallenge = resolvedChallenge
                     )
 
                     startAudioAndVibration(
                         soundUriString = resolvedSoundUri,
                         vibrate = resolvedVibrate,
                         gradual = resolvedGradual,
-                        volumePercent = resolvedVolume
+                        volumePercent = resolvedVolume,
+                        intensity = resolvedIntensity
                     )
+
+                    scheduleAutoSilence(resolvedAutoSilence)
                 }
             }
 
             ACTION_DISMISS -> {
-                stopAlarmAndFinish()
+                stopAlarmAndFinish(performAutoDelete = true)
             }
 
             ACTION_SNOOZE -> {
@@ -156,21 +193,42 @@ class AlarmService : Service() {
                     val app = applicationContext as DawnApplication
                     app.scheduler.scheduleSnooze(alarmId, snoozeMins)
                 }
-                stopAlarmAndFinish()
+                stopAlarmAndFinish(performAutoDelete = false)
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun scheduleAutoSilence(minutes: Int) {
+        autoSilenceJob?.cancel()
+        if (minutes <= 0) return
+        autoSilenceJob = serviceScope.launch {
+            delay(minutes * 60_000L)
+            stopAlarmAndFinish(performAutoDelete = true)
+        }
     }
 
     private fun startAudioAndVibration(
         soundUriString: String,
         vibrate: Boolean,
         gradual: Boolean,
-        volumePercent: Int
+        volumePercent: Int,
+        intensity: AlarmIntensity
     ) {
         stopAudioAndVibration()
-        val targetVolume = (volumePercent.coerceIn(10, 100) / 100f)
-        val startVolume = if (gradual) (targetVolume * 0.12f) else targetVolume
+        val baseVolume = (volumePercent.coerceIn(10, 100) / 100f)
+        val targetVolume = when (intensity) {
+            AlarmIntensity.GENTLE -> (baseVolume * 0.65f).coerceAtLeast(0.15f)
+            AlarmIntensity.BALANCED -> baseVolume
+            AlarmIntensity.STRONG -> (baseVolume * 1.15f).coerceAtMost(1.0f)
+        }
+        val shouldFade = gradual || intensity == AlarmIntensity.GENTLE
+        val startVolume = if (shouldFade) (targetVolume * 0.12f) else targetVolume
+        val fadeStepDelayMs = when (intensity) {
+            AlarmIntensity.GENTLE -> 1_200L
+            AlarmIntensity.BALANCED -> 800L
+            AlarmIntensity.STRONG -> 350L
+        }
 
         val player = MediaPlayer()
         val attrs = AudioAttributes.Builder()
@@ -202,11 +260,11 @@ class AlarmService : Service() {
             player.start()
             mediaPlayer = player
 
-            if (gradual) {
+            if (shouldFade) {
                 fadeJob = serviceScope.launch {
                     val steps = 20
                     for (step in 1..steps) {
-                        delay(800L)
+                        delay(fadeStepDelayMs)
                         val frac = step.toFloat() / steps.toFloat()
                         val v = startVolume + (targetVolume - startVolume) * frac
                         runCatching { mediaPlayer?.setVolume(v, v) }
@@ -226,9 +284,21 @@ class AlarmService : Service() {
             }
             vibrator = vib
             if (vib != null && vib.hasVibrator()) {
-                val pattern = longArrayOf(0L, 600L, 400L, 600L, 800L)
+                val (pattern, amplitudes) = when (intensity) {
+                    AlarmIntensity.GENTLE -> longArrayOf(0L, 250L, 900L, 250L, 1200L) to
+                        intArrayOf(0, 90, 0, 90, 0)
+                    AlarmIntensity.BALANCED -> longArrayOf(0L, 500L, 500L, 500L, 800L) to
+                        intArrayOf(0, 175, 0, 175, 0)
+                    AlarmIntensity.STRONG -> longArrayOf(0L, 800L, 250L, 800L, 250L, 800L, 400L) to
+                        intArrayOf(0, 255, 0, 255, 0, 255, 0)
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                    val effect = if (vib.hasAmplitudeControl()) {
+                        VibrationEffect.createWaveform(pattern, amplitudes, 0)
+                    } else {
+                        VibrationEffect.createWaveform(pattern, 0)
+                    }
+                    vib.vibrate(effect)
                 } else {
                     @Suppress("DEPRECATION")
                     vib.vibrate(pattern, 0)
@@ -240,6 +310,8 @@ class AlarmService : Service() {
     private fun stopAudioAndVibration() {
         fadeJob?.cancel()
         fadeJob = null
+        autoSilenceJob?.cancel()
+        autoSilenceJob = null
         mediaPlayer?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()
@@ -251,11 +323,27 @@ class AlarmService : Service() {
         vibrator = null
     }
 
-    private fun stopAlarmAndFinish() {
+    private fun stopAlarmAndFinish(performAutoDelete: Boolean) {
         stopAudioAndVibration()
         sendBroadcast(Intent(ACTION_FINISH_RING_UI).setPackage(packageName))
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+
+        val shouldDelete = performAutoDelete && activeDeleteAfterDismiss && activeAlarmId > 0L
+        if (shouldDelete) {
+            val alarmIdToDelete = activeAlarmId
+            activeDeleteAfterDismiss = false
+            serviceScope.launch {
+                withContext(Dispatchers.IO) {
+                    val app = applicationContext as DawnApplication
+                    app.repository.getAlarmById(alarmIdToDelete)?.let { existing ->
+                        app.repository.deleteAlarm(existing)
+                    }
+                }
+                stopSelf()
+            }
+        } else {
+            stopSelf()
+        }
     }
 
     private fun launchRingActivity(
@@ -263,7 +351,8 @@ class AlarmService : Service() {
         label: String,
         soundTitle: String,
         snoozeMinutes: Int,
-        isTest: Boolean
+        isTest: Boolean,
+        dismissChallenge: DismissChallenge
     ) {
         val intent = Intent(this, AlarmRingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -274,6 +363,7 @@ class AlarmService : Service() {
             putExtra(EXTRA_TEST_SOUND_TITLE, soundTitle)
             putExtra(EXTRA_TEST_SNOOZE, snoozeMinutes)
             putExtra(EXTRA_IS_TEST, isTest)
+            putExtra(EXTRA_TEST_DISMISS_CHALLENGE, dismissChallenge.wireName)
         }
         runCatching { startActivity(intent) }
     }
@@ -302,7 +392,9 @@ class AlarmService : Service() {
         soundTitle: String,
         alarmId: Long,
         snoozeMinutes: Int,
-        isTest: Boolean
+        isTest: Boolean,
+        dismissChallenge: DismissChallenge,
+        accentColor: AccentColor
     ): Notification {
         val fullScreenIntent = Intent(this, AlarmRingActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -311,6 +403,7 @@ class AlarmService : Service() {
             putExtra(EXTRA_TEST_SOUND_TITLE, soundTitle)
             putExtra(EXTRA_TEST_SNOOZE, snoozeMinutes)
             putExtra(EXTRA_IS_TEST, isTest)
+            putExtra(EXTRA_TEST_DISMISS_CHALLENGE, dismissChallenge.wireName)
         }
         val fullScreenPi = PendingIntent.getActivity(
             this,
@@ -319,14 +412,18 @@ class AlarmService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val dismissPi = PendingIntent.getBroadcast(
-            this,
-            902,
-            Intent(this, AlarmReceiver::class.java).apply {
-                action = AlarmReceiver.ACTION_DISMISS_FROM_NOTIFICATION
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val dismissPi = if (dismissChallenge == DismissChallenge.MATH) {
+            fullScreenPi
+        } else {
+            PendingIntent.getBroadcast(
+                this,
+                902,
+                Intent(this, AlarmReceiver::class.java).apply {
+                    action = AlarmReceiver.ACTION_DISMISS_FROM_NOTIFICATION
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
 
         val snoozePi = PendingIntent.getBroadcast(
             this,
@@ -339,6 +436,7 @@ class AlarmService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setColor(accentNotificationArgb(accentColor))
             .setContentTitle(title)
             .setContentText("Ringing • $soundTitle")
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -379,5 +477,8 @@ class AlarmService : Service() {
         const val EXTRA_TEST_GRADUAL = "extra_test_gradual"
         const val EXTRA_TEST_VOLUME = "extra_test_volume"
         const val EXTRA_TEST_SNOOZE = "extra_test_snooze"
+        const val EXTRA_TEST_AUTO_SILENCE = "extra_test_auto_silence"
+        const val EXTRA_TEST_DISMISS_CHALLENGE = "extra_test_dismiss_challenge"
+        const val EXTRA_TEST_INTENSITY = "extra_test_intensity"
     }
 }

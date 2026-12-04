@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -78,6 +79,7 @@ import com.example.data.AccentColor
 import com.example.data.AlarmTimeCalculator
 import com.example.data.AppSettings
 import com.example.data.MainThemeColor
+import com.example.data.TimeFormatPreference
 import com.example.ui.theme.AlabasterBg
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.accentSwatchColor
@@ -93,6 +95,7 @@ fun SettingsScreen(
     onSelectMainTheme: (MainThemeColor) -> Unit,
     onSelectAccentColor: (AccentColor) -> Unit,
     onResetThemeDefaults: () -> Unit,
+    onSelectTimeFormat: (TimeFormatPreference) -> Unit,
     onTogglePreAlarmEnabled: (Boolean) -> Unit,
     onChangeLeadMinutes: (Int) -> Unit,
     onSendPreviewNotification: () -> Unit,
@@ -102,7 +105,8 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
-    val is24Hour = remember { DateFormat.is24HourFormat(context) }
+    val systemIs24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val is24Hour = settings.timeFormatPreference.resolveIs24Hour(systemIs24Hour)
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -176,6 +180,14 @@ fun SettingsScreen(
                     onSelectMainTheme = onSelectMainTheme,
                     onSelectAccentColor = onSelectAccentColor,
                     onResetDefaults = onResetThemeDefaults
+                )
+
+                // Time format (AM/PM vs 24-hour, region default)
+                TimeFormatCard(
+                    preference = settings.timeFormatPreference,
+                    systemIs24Hour = systemIs24Hour,
+                    is24Hour = is24Hour,
+                    onSelectTimeFormat = onSelectTimeFormat
                 )
 
                 // Pre-alarm notification toggle + lead time settings
@@ -743,6 +755,99 @@ private fun ThemeCustomizationCard(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimeFormatCard(
+    preference: TimeFormatPreference,
+    systemIs24Hour: Boolean,
+    is24Hour: Boolean,
+    onSelectTimeFormat: (TimeFormatPreference) -> Unit
+) {
+    val regionLabel = if (systemIs24Hour) "24-hour" else "12-hour (AM/PM)"
+    val descriptionText = when (preference) {
+        TimeFormatPreference.SYSTEM -> stringResource(
+            R.string.settings_time_format_desc_region,
+            regionLabel
+        )
+        TimeFormatPreference.HOUR_12 -> stringResource(R.string.settings_time_format_desc_12h)
+        TimeFormatPreference.HOUR_24 -> stringResource(R.string.settings_time_format_desc_24h)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_time_format_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_time_format_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = descriptionText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = is24Hour,
+                    onCheckedChange = { use24Hour ->
+                        onSelectTimeFormat(
+                            if (use24Hour) TimeFormatPreference.HOUR_24
+                            else TimeFormatPreference.HOUR_12
+                        )
+                    },
+                    modifier = Modifier.testTag("settings_24h_switch")
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TimeFormatPreference.entries.forEach { option ->
+                    FilterChip(
+                        selected = preference == option,
+                        onClick = { onSelectTimeFormat(option) },
+                        label = { Text(option.label) },
+                        modifier = Modifier.testTag("settings_time_format_${option.wireName}")
+                    )
                 }
             }
         }

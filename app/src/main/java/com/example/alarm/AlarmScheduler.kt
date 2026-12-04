@@ -55,7 +55,7 @@ class AlarmScheduler(private val context: Context) {
         settings: AppSettings
     ) {
         cancelPreAlarmBroadcast(manager, alarm.id)
-        if (!settings.preAlarmNotificationEnabled) {
+        if (!settings.preAlarmNotificationEnabled || !alarm.preAlarmNotification) {
             PreAlarmNotificationHelper.cancel(context, alarm.id)
             return
         }
@@ -77,7 +77,8 @@ class AlarmScheduler(private val context: Context) {
                     occurrenceMillis = occurrenceMillis,
                     leadMinutes = remainingMinutes,
                     isPreview = false,
-                    accentColor = settings.accentColor
+                    accentColor = settings.accentColor,
+                    timeFormatPreference = settings.timeFormatPreference
                 )
             }
             return

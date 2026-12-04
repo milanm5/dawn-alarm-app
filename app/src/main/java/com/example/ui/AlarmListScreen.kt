@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,14 +42,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.AlarmOn
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -108,6 +111,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AlarmEntity
 import com.example.data.AlarmTimeCalculator
+import com.example.data.DismissChallenge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -198,6 +202,9 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
                     AlarmEditorScreen(
                         draft = currentDraft,
                         preAlarmEnabled = state.appSettings.preAlarmNotificationEnabled,
+                        preAlarmLeadMinutes = state.appSettings.preAlarmLeadMinutes,
+                        timeFormatPreference = state.appSettings.timeFormatPreference,
+                        existingTags = state.existingTags,
                         onUpdateDraft = viewModel::updateDraft,
                         onOpenSoundPicker = {
                             viewModel.openSoundPicker(SoundPickerTarget.SingleDraft)
@@ -218,6 +225,7 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
                         onSelectMainTheme = viewModel::setMainThemeColor,
                         onSelectAccentColor = viewModel::setAccentColor,
                         onResetThemeDefaults = viewModel::resetThemeDefaults,
+                        onSelectTimeFormat = viewModel::setTimeFormatPreference,
                         onTogglePreAlarmEnabled = viewModel::setPreAlarmNotificationEnabled,
                         onChangeLeadMinutes = viewModel::setPreAlarmLeadMinutes,
                         onSendPreviewNotification = viewModel::sendPreviewPreAlarmNotification,
@@ -241,6 +249,7 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
                         onEnterBulkEdit = viewModel::enterBulkEditMode,
                         onExitBulkEdit = viewModel::exitBulkEditMode,
                         onToggleSelected = viewModel::toggleSelectedId,
+                        onToggleSelectedGroup = viewModel::toggleSelectedIds,
                         onSelectAll = viewModel::selectAllAlarms,
                         onSelectEnabled = viewModel::selectEnabledAlarms,
                         onSelectDisabled = viewModel::selectDisabledAlarms,
@@ -267,6 +276,7 @@ fun DawnAppRoot(viewModel: AlarmViewModel) {
             val selected = state.alarms.filter { it.id in state.selectedIds }
             BulkShiftTimeSheet(
                 selectedAlarms = selected,
+                timeFormatPreference = state.appSettings.timeFormatPreference,
                 onApplyShift = viewModel::bulkShiftTime,
                 onDismiss = viewModel::closeBulkSheet
             )
@@ -306,6 +316,7 @@ private fun AlarmDashboardScreen(
     onEnterBulkEdit: (Long?) -> Unit,
     onExitBulkEdit: () -> Unit,
     onToggleSelected: (Long) -> Unit,
+    onToggleSelectedGroup: (Set<Long>) -> Unit,
     onSelectAll: () -> Unit,
     onSelectEnabled: () -> Unit,
     onSelectDisabled: () -> Unit,
@@ -323,7 +334,11 @@ private fun AlarmDashboardScreen(
     }
 
     val context = LocalContext.current
-    val is24Hour = DateFormat.is24HourFormat(context)
+    val is24Hour = state.appSettings.timeFormatPreference.resolveIs24Hour(context)
+    var collapsedGroupKeys by remember { mutableStateOf(setOf<String>()) }
+    val tagGroups = remember(state.alarms) {
+        AlarmTimeCalculator.groupAlarmsByTag(state.alarms)
+    }
 
     var hasNotifPermission by remember {
         mutableStateOf(
@@ -560,7 +575,7 @@ private fun AlarmDashboardScreen(
                         item(key = "empty_state") {
                             EmptyAlarmsCard(onCreateClick = onNewAlarm)
                         }
-                    } else {
+                    } else if (tagGroups.isEmpty()) {
                         items(state.alarms, key = { it.id }) { alarm ->
                             AlarmCard(
                                 alarm = alarm,
@@ -584,6 +599,69 @@ private fun AlarmDashboardScreen(
                                 onToggleEnabled = { enabled -> onToggleAlarm(alarm, enabled) },
                                 onResumeSkipped = { onResumeSkipped(alarm) }
                             )
+                        }
+                    } else {
+                        tagGroups.forEach { group ->
+                            val groupKey = if (group.tag.isEmpty()) {
+                                "__untagged__"
+                            } else {
+                                group.tag.lowercase(Locale.getDefault())
+                            }
+                            val isCollapsed = groupKey in collapsedGroupKeys
+                            val groupIds = group.alarms.map { it.id }.toSet()
+                            val allGroupSelected = groupIds.isNotEmpty() &&
+                                groupIds.all { it in state.selectedIds }
+
+                            item(key = "tag_header_$groupKey") {
+                                TagGroupHeader(
+                                    tagName = group.tag.ifEmpty {
+                                        stringResource(R.string.label_untagged_group)
+                                    },
+                                    isTagged = group.tag.isNotEmpty(),
+                                    alarmCount = group.alarms.size,
+                                    activeCount = group.alarms.count { it.enabled },
+                                    isCollapsed = isCollapsed,
+                                    isBulkEditMode = state.isBulkEditMode,
+                                    allGroupSelected = allGroupSelected,
+                                    onToggleCollapse = {
+                                        collapsedGroupKeys = if (isCollapsed) {
+                                            collapsedGroupKeys - groupKey
+                                        } else {
+                                            collapsedGroupKeys + groupKey
+                                        }
+                                    },
+                                    onToggleGroupSelection = {
+                                        onToggleSelectedGroup(groupIds)
+                                    }
+                                )
+                            }
+
+                            if (!isCollapsed) {
+                                items(group.alarms, key = { it.id }) { alarm ->
+                                    AlarmCard(
+                                        alarm = alarm,
+                                        is24Hour = is24Hour,
+                                        isBulkEditMode = state.isBulkEditMode,
+                                        isSelected = alarm.id in state.selectedIds,
+                                        onClick = {
+                                            if (state.isBulkEditMode) {
+                                                onToggleSelected(alarm.id)
+                                            } else {
+                                                onOpenAlarm(alarm)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!state.isBulkEditMode) {
+                                                onEnterBulkEdit(alarm.id)
+                                            } else {
+                                                onToggleSelected(alarm.id)
+                                            }
+                                        },
+                                        onToggleEnabled = { enabled -> onToggleAlarm(alarm, enabled) },
+                                        onResumeSkipped = { onResumeSkipped(alarm) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -685,6 +763,7 @@ private fun NextAlarmHeroCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         val detailParts = buildList {
+                            if (nextAlarm.alarm.tag.isNotBlank()) add(nextAlarm.alarm.tag)
                             if (nextAlarm.alarm.label.isNotBlank()) add(nextAlarm.alarm.label)
                             add(nextAlarm.alarm.soundTitle)
                         }
@@ -933,6 +1012,14 @@ private fun AlarmCard(
                                 contentDescription = "Vibration enabled",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                 modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        if (alarm.dismissChallenge == DismissChallenge.MATH.wireName) {
+                            Icon(
+                                imageVector = Icons.Rounded.Calculate,
+                                contentDescription = "Math dismiss challenge",
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = primaryTextAlpha),
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -1216,6 +1303,109 @@ private fun EmptyAlarmsCard(onCreateClick: () -> Unit) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(Modifier.size(6.dp))
                 Text(stringResource(R.string.action_new_alarm))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagGroupHeader(
+    tagName: String,
+    isTagged: Boolean,
+    alarmCount: Int,
+    activeCount: Int,
+    isCollapsed: Boolean,
+    isBulkEditMode: Boolean,
+    allGroupSelected: Boolean,
+    onToggleCollapse: () -> Unit,
+    onToggleGroupSelection: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isTagged) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onToggleCollapse)
+            .testTag(if (isTagged) "tag_group_header_$tagName" else "tag_group_header_untagged")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (isTagged) {
+                    Icons.AutoMirrored.Rounded.Label
+                } else {
+                    Icons.Rounded.Alarm
+                },
+                contentDescription = null,
+                tint = if (isTagged) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = tagName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isTagged) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            val countText = if (activeCount > 0) {
+                "$activeCount active • $alarmCount"
+            } else {
+                "$alarmCount"
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    text = countText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            if (isBulkEditMode) {
+                TextButton(
+                    onClick = onToggleGroupSelection,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = if (allGroupSelected) "Deselect" else "Select",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = if (isCollapsed) {
+                        Icons.Rounded.ChevronRight
+                    } else {
+                        Icons.Rounded.ExpandMore
+                    },
+                    contentDescription = if (isCollapsed) "Expand group" else "Collapse group",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

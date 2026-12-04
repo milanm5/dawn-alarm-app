@@ -63,4 +63,18 @@
     <string name="settings_main_theme_title">Main theme color</string>
     <string name="settings_accent_color_title">Accent color</string>
     <string name="settings_theme_reset">Reset</string>
+    <string name="label_alarm_options">Alarm Options</string>
+    <string name="option_pre_alarm_title">Upcoming reminder</string>
+    <string name="option_delete_after_title">Delete after ringing</string>
+    <string name="option_delete_after_desc">Automatically remove this one-time alarm once dismissed</string>
+    <string name="option_dismiss_challenge_title">Dismiss challenge</string>
+    <string name="option_auto_silence_title">Auto-silence after</string>
+    <string name="option_alarm_intensity_title">Alarm intensity</string>
+    <string name="settings_time_format_title">Time format</string>
+    <string name="settings_time_format_desc_region">Region default • %1$s</string>
+    <string name="settings_time_format_desc_12h">Using 12-hour (AM/PM) format</string>
+    <string name="settings_time_format_desc_24h">Using 24-hour format</string>
+    <string name="label_alarm_tag">Tag (optional)</string>
+    <string name="label_alarm_tag_hint">Group alarms (e.g. Workday, Gym, Travel)</string>
+    <string name="label_untagged_group">Other alarms</string>
 </resources>

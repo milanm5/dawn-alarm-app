@@ -52,7 +52,10 @@ class AlarmReceiver : BroadcastReceiver() {
                         val settings = app.settingsRepository.getSettingsOnce()
                         if (!settings.preAlarmNotificationEnabled) return@launch
                         val alarm = app.repository.getAlarmById(alarmId) ?: return@launch
-                        if (!alarm.enabled || AlarmTimeCalculator.isCurrentlySkipped(alarm)) {
+                        if (!alarm.enabled ||
+                            !alarm.preAlarmNotification ||
+                            AlarmTimeCalculator.isCurrentlySkipped(alarm)
+                        ) {
                             return@launch
                         }
                         PreAlarmNotificationHelper.showUpcomingNotification(
@@ -61,7 +64,8 @@ class AlarmReceiver : BroadcastReceiver() {
                             occurrenceMillis = occurrenceMillis,
                             leadMinutes = leadMinutes,
                             isPreview = false,
-                            accentColor = settings.accentColor
+                            accentColor = settings.accentColor,
+                            timeFormatPreference = settings.timeFormatPreference
                         )
                     } finally {
                         pendingResult.finish()

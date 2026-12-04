@@ -12,13 +12,16 @@ import com.example.alarm.PreAlarmNotificationHelper
 import com.example.alarm.SoundPreviewPlayer
 import com.example.data.AccentColor
 import com.example.data.AlarmEntity
+import com.example.data.AlarmIntensity
 import com.example.data.AlarmSoundOption
 import com.example.data.AlarmTimeCalculator
 import com.example.data.AppSettings
 import com.example.data.CustomSoundEntity
+import com.example.data.DismissChallenge
 import com.example.data.MainThemeColor
 import com.example.data.SoundCatalog
 import com.example.data.SoundSource
+import com.example.data.TimeFormatPreference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +40,7 @@ data class AlarmDraft(
     val hour: Int,
     val minute: Int,
     val label: String,
+    val tag: String,
     val enabled: Boolean,
     val repeatDaysMask: Int,
     val soundUri: String,
@@ -45,7 +49,12 @@ data class AlarmDraft(
     val vibrate: Boolean,
     val gradualVolume: Boolean,
     val volumePercent: Int,
-    val snoozeMinutes: Int
+    val snoozeMinutes: Int,
+    val preAlarmNotification: Boolean,
+    val deleteAfterRinging: Boolean,
+    val autoSilenceMinutes: Int,
+    val dismissChallenge: DismissChallenge,
+    val intensity: AlarmIntensity
 )
 
 enum class BulkSheetType {
@@ -80,7 +89,8 @@ data class AlarmUiState(
     val playingPreviewUri: String? = null,
     val canScheduleExactAlarms: Boolean = true,
     val appSettings: AppSettings = AppSettings(),
-    val showSettings: Boolean = false
+    val showSettings: Boolean = false,
+    val existingTags: List<String> = emptyList()
 )
 
 sealed interface UiMessage {
@@ -163,6 +173,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                 NextAlarmSummary(alarm, trigger, countdown)
             }
 
+        val existingTags = AlarmTimeCalculator.extractDistinctTags(alarms)
+
         AlarmUiState(
             alarms = alarms,
             builtInSounds = builtInSounds,
@@ -177,7 +189,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             playingPreviewUri = playingUri,
             canScheduleExactAlarms = exactAllowed,
             appSettings = appSettings,
-            showSettings = showSettings
+            showSettings = showSettings,
+            existingTags = existingTags
         )
     }.stateIn(
         scope = viewModelScope,
@@ -290,6 +303,13 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setTimeFormatPreference(preference: TimeFormatPreference) {
+        viewModelScope.launch {
+            settingsRepository.setTimeFormatPreference(preference)
+            repository.rescheduleAllEnabledAlarms()
+        }
+    }
+
     fun sendPreviewPreAlarmNotification() {
         val state = uiState.value
         val next = state.nextAlarm
@@ -314,7 +334,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             occurrenceMillis = occurrenceMillis,
             leadMinutes = state.appSettings.preAlarmLeadMinutes,
             isPreview = true,
-            accentColor = state.appSettings.accentColor
+            accentColor = state.appSettings.accentColor,
+            timeFormatPreference = state.appSettings.timeFormatPreference
         )
         viewModelScope.launch {
             if (posted) {
@@ -336,6 +357,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             hour = cal.get(Calendar.HOUR_OF_DAY),
             minute = cal.get(Calendar.MINUTE),
             label = "",
+            tag = "",
             enabled = true,
             repeatDaysMask = AlarmTimeCalculator.ONCE_MASK,
             soundUri = defaultSound.uriString,
@@ -344,7 +366,12 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             vibrate = true,
             gradualVolume = true,
             volumePercent = 85,
-            snoozeMinutes = 10
+            snoozeMinutes = 10,
+            preAlarmNotification = true,
+            deleteAfterRinging = false,
+            autoSilenceMinutes = 10,
+            dismissChallenge = DismissChallenge.NONE,
+            intensity = AlarmIntensity.BALANCED
         )
     }
 
@@ -354,6 +381,7 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             hour = alarm.hour,
             minute = alarm.minute,
             label = alarm.label,
+            tag = alarm.tag,
             enabled = alarm.enabled,
             repeatDaysMask = alarm.repeatDaysMask,
             soundUri = alarm.soundUri,
@@ -362,7 +390,12 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             vibrate = alarm.vibrate,
             gradualVolume = alarm.gradualVolume,
             volumePercent = alarm.volumePercent,
-            snoozeMinutes = alarm.snoozeMinutes
+            snoozeMinutes = alarm.snoozeMinutes,
+            preAlarmNotification = alarm.preAlarmNotification,
+            deleteAfterRinging = alarm.deleteAfterRinging,
+            autoSilenceMinutes = alarm.autoSilenceMinutes,
+            dismissChallenge = DismissChallenge.fromWire(alarm.dismissChallenge),
+            intensity = AlarmIntensity.fromWire(alarm.intensity)
         )
     }
 
@@ -378,11 +411,13 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
     fun saveDraft() {
         val draft = editorDraftFlow.value ?: return
         viewModelScope.launch {
+            val isOneTime = draft.repeatDaysMask == AlarmTimeCalculator.ONCE_MASK
             val entity = AlarmEntity(
                 id = draft.id,
                 hour = draft.hour,
                 minute = draft.minute,
                 label = draft.label.trim(),
+                tag = draft.tag.trim(),
                 enabled = true,
                 repeatDaysMask = draft.repeatDaysMask,
                 soundUri = draft.soundUri,
@@ -391,7 +426,12 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                 vibrate = draft.vibrate,
                 gradualVolume = draft.gradualVolume,
                 volumePercent = draft.volumePercent,
-                snoozeMinutes = draft.snoozeMinutes
+                snoozeMinutes = draft.snoozeMinutes,
+                preAlarmNotification = draft.preAlarmNotification,
+                deleteAfterRinging = isOneTime && draft.deleteAfterRinging,
+                autoSilenceMinutes = draft.autoSilenceMinutes,
+                dismissChallenge = draft.dismissChallenge.wireName,
+                intensity = draft.intensity.wireName
             )
             repository.upsertAlarm(entity)
             clockTickFlow.value = System.currentTimeMillis()
@@ -439,6 +479,9 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(AlarmService.EXTRA_TEST_GRADUAL, draft.gradualVolume)
             putExtra(AlarmService.EXTRA_TEST_VOLUME, draft.volumePercent)
             putExtra(AlarmService.EXTRA_TEST_SNOOZE, draft.snoozeMinutes)
+            putExtra(AlarmService.EXTRA_TEST_AUTO_SILENCE, draft.autoSilenceMinutes)
+            putExtra(AlarmService.EXTRA_TEST_DISMISS_CHALLENGE, draft.dismissChallenge.wireName)
+            putExtra(AlarmService.EXTRA_TEST_INTENSITY, draft.intensity.wireName)
         }
         ContextCompat.startForegroundService(context, intent)
     }
@@ -479,6 +522,13 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             .filter { (it.repeatDaysMask and AlarmTimeCalculator.WEEKDAYS_MASK) != 0 }
             .map { it.id }
             .toSet()
+    }
+
+    fun toggleSelectedIds(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        selectedIdsFlow.update { current ->
+            if (ids.all { it in current }) current - ids else current + ids
+        }
     }
 
     fun clearSelection() {

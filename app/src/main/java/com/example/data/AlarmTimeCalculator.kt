@@ -174,4 +174,56 @@ object AlarmTimeCalculator {
         val mainText: String,
         val period: String?
     )
+
+    data class AlarmTagGroup(
+        val tag: String,
+        val alarms: List<AlarmEntity>
+    )
+
+    fun extractDistinctTags(alarms: List<AlarmEntity>): List<String> {
+        val seenLower = HashSet<String>()
+        val result = mutableListOf<String>()
+        alarms.forEach { alarm ->
+            val trimmed = alarm.tag.trim()
+            if (trimmed.isNotEmpty() && seenLower.add(trimmed.lowercase(Locale.getDefault()))) {
+                result.add(trimmed)
+            }
+        }
+        return result.sortedBy { it.lowercase(Locale.getDefault()) }
+    }
+
+    fun groupAlarmsByTag(alarms: List<AlarmEntity>): List<AlarmTagGroup> {
+        if (alarms.none { it.tag.isNotBlank() }) {
+            return emptyList()
+        }
+        val grouped = linkedMapOf<String, MutableList<AlarmEntity>>()
+        val canonicalLabels = hashMapOf<String, String>()
+        val untagged = mutableListOf<AlarmEntity>()
+
+        alarms.forEach { alarm ->
+            val trimmed = alarm.tag.trim()
+            if (trimmed.isEmpty()) {
+                untagged.add(alarm)
+            } else {
+                val key = trimmed.lowercase(Locale.getDefault())
+                canonicalLabels.putIfAbsent(key, trimmed)
+                grouped.getOrPut(key) { mutableListOf() }.add(alarm)
+            }
+        }
+
+        val sortedGroups = grouped.entries
+            .sortedBy { it.key }
+            .map { (key, list) ->
+                AlarmTagGroup(
+                    tag = canonicalLabels[key].orEmpty(),
+                    alarms = list
+                )
+            }
+            .toMutableList()
+
+        if (untagged.isNotEmpty()) {
+            sortedGroups.add(AlarmTagGroup(tag = "", alarms = untagged))
+        }
+        return sortedGroups
+    }
 }

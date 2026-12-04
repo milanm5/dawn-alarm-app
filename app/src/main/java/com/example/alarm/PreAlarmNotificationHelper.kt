@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -16,6 +15,7 @@ import com.example.R
 import com.example.data.AccentColor
 import com.example.data.AlarmEntity
 import com.example.data.AlarmTimeCalculator
+import com.example.data.TimeFormatPreference
 import com.example.ui.theme.accentNotificationArgb
 
 object PreAlarmNotificationHelper {
@@ -46,7 +46,8 @@ object PreAlarmNotificationHelper {
         occurrenceMillis: Long,
         leadMinutes: Int,
         isPreview: Boolean = false,
-        accentColor: AccentColor = AccentColor.AMBER
+        accentColor: AccentColor = AccentColor.AMBER,
+        timeFormatPreference: TimeFormatPreference = TimeFormatPreference.SYSTEM
     ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -58,7 +59,7 @@ object PreAlarmNotificationHelper {
 
         ensureChannel(context)
 
-        val is24Hour = DateFormat.is24HourFormat(context)
+        val is24Hour = timeFormatPreference.resolveIs24Hour(context)
         val formatted = AlarmTimeCalculator.formatTime(alarm.hour, alarm.minute, is24Hour)
         val timeText = listOfNotNull(formatted.mainText, formatted.period).joinToString(" ")
         val label = alarm.label.ifBlank { "Alarm" }

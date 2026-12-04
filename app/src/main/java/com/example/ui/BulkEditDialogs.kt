@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,17 +52,19 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AlarmEntity
 import com.example.data.AlarmTimeCalculator
+import com.example.data.TimeFormatPreference
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BulkShiftTimeSheet(
     selectedAlarms: List<AlarmEntity>,
+    timeFormatPreference: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     onApplyShift: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val is24Hour = timeFormatPreference.resolveIs24Hour(LocalContext.current)
     var deltaMinutes by remember { mutableIntStateOf(15) }
 
     ModalBottomSheet(

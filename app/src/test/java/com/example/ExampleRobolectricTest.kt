@@ -261,4 +261,69 @@ class ExampleRobolectricTest {
             pm.getComponentEnabledSetting(midnightTeal)
         )
     }
+
+    @Test
+    fun alarmOptions_persistAndSuppressPerAlarmNotification() = runTest {
+        settingsRepository.setPreAlarmLeadMinutes(30)
+        settingsRepository.setPreAlarmNotificationEnabled(true)
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val cal = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.MINUTE, 10)
+        }
+        val alarmId = repository.upsertAlarm(
+            AlarmEntity(
+                hour = cal.get(java.util.Calendar.HOUR_OF_DAY),
+                minute = cal.get(java.util.Calendar.MINUTE),
+                label = "Nap",
+                tag = "Routine",
+                enabled = true,
+                repeatDaysMask = AlarmTimeCalculator.ONCE_MASK,
+                soundUri = "android.resource://${context.packageName}/${R.raw.tone_dawn_horizon}",
+                soundTitle = "Dawn Horizon",
+                preAlarmNotification = false,
+                deleteAfterRinging = true,
+                autoSilenceMinutes = 5,
+                dismissChallenge = com.example.data.DismissChallenge.MATH.wireName,
+                intensity = com.example.data.AlarmIntensity.STRONG.wireName
+            )
+        )
+
+        val loaded = repository.getAlarmById(alarmId)!!
+        assertEquals("Routine", loaded.tag)
+        assertFalse(loaded.preAlarmNotification)
+        assertTrue(loaded.deleteAfterRinging)
+        assertEquals(5, loaded.autoSilenceMinutes)
+        assertEquals(com.example.data.DismissChallenge.MATH.wireName, loaded.dismissChallenge)
+        assertEquals(com.example.data.AlarmIntensity.STRONG.wireName, loaded.intensity)
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+        assertTrue(shadowNm.allNotifications.isEmpty())
+    }
+
+    @Test
+    fun settingsRepository_persistsTimeFormatPreference() = runTest {
+        val initial = settingsRepository.getSettingsOnce()
+        assertEquals(com.example.data.TimeFormatPreference.SYSTEM, initial.timeFormatPreference)
+
+        settingsRepository.setTimeFormatPreference(com.example.data.TimeFormatPreference.HOUR_24)
+        assertEquals(
+            com.example.data.TimeFormatPreference.HOUR_24,
+            settingsRepository.getSettingsOnce().timeFormatPreference
+        )
+
+        settingsRepository.setTimeFormatPreference(com.example.data.TimeFormatPreference.HOUR_12)
+        assertEquals(
+            com.example.data.TimeFormatPreference.HOUR_12,
+            settingsRepository.getSettingsOnce().timeFormatPreference
+        )
+
+        settingsRepository.setTimeFormatPreference(com.example.data.TimeFormatPreference.SYSTEM)
+        assertEquals(
+            com.example.data.TimeFormatPreference.SYSTEM,
+            settingsRepository.getSettingsOnce().timeFormatPreference
+        )
+    }
 }

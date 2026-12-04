@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
-import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,6 +17,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlarmOff
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material3.Button
@@ -48,7 +49,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,15 +64,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.DawnApplication
 import com.example.data.AlarmTimeCalculator
 import com.example.data.AppSettings
+import com.example.data.DismissChallenge
+import com.example.data.TimeFormatPreference
 import com.example.ui.theme.DawnTheme
 import kotlinx.coroutines.delay
 import java.util.Calendar
+import kotlin.random.Random
 
 class AlarmRingActivity : ComponentActivity() {
 
@@ -97,6 +102,9 @@ class AlarmRingActivity : ComponentActivity() {
         val soundTitle = intent.getStringExtra(AlarmService.EXTRA_TEST_SOUND_TITLE).orEmpty().ifBlank { "Dawn Horizon" }
         val snoozeMinutes = intent.getIntExtra(AlarmService.EXTRA_TEST_SNOOZE, 10)
         val isTest = intent.getBooleanExtra(AlarmService.EXTRA_IS_TEST, false)
+        val dismissChallenge = DismissChallenge.fromWire(
+            intent.getStringExtra(AlarmService.EXTRA_TEST_DISMISS_CHALLENGE)
+        )
         val settingsRepo = (applicationContext as DawnApplication).settingsRepository
 
         setContent {
@@ -112,6 +120,8 @@ class AlarmRingActivity : ComponentActivity() {
                     soundTitle = soundTitle,
                     snoozeMinutes = snoozeMinutes,
                     isTest = isTest,
+                    dismissChallenge = dismissChallenge,
+                    timeFormatPreference = settings.timeFormatPreference,
                     onSnooze = {
                         startService(
                             Intent(this, AlarmService::class.java).apply {
@@ -155,18 +165,50 @@ class AlarmRingActivity : ComponentActivity() {
     }
 }
 
+private data class MathChallenge(
+    val prompt: String,
+    val answer: Int,
+    val choices: List<Int>
+)
+
+private fun generateMathChallenge(): MathChallenge {
+    val a = Random.nextInt(12, 48)
+    val b = Random.nextInt(11, 39)
+    val answer = a + b
+    val distractors = buildSet {
+        add(answer)
+        while (size < 4) {
+            val offset = listOf(-10, -4, -2, -1, 1, 2, 4, 10).random()
+            val candidate = (answer + offset).coerceAtLeast(1)
+            add(candidate)
+        }
+    }.shuffled()
+    return MathChallenge(
+        prompt = "$a + $b = ?",
+        answer = answer,
+        choices = distractors
+    )
+}
+
 @Composable
 private fun AlarmRingScreen(
     label: String,
     soundTitle: String,
     snoozeMinutes: Int,
     isTest: Boolean,
+    dismissChallenge: DismissChallenge,
+    timeFormatPreference: TimeFormatPreference,
     onSnooze: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val is24Hour = remember { DateFormat.is24HourFormat(context) }
+    val is24Hour = remember(context, timeFormatPreference) {
+        timeFormatPreference.resolveIs24Hour(context)
+    }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var challengeRound by remember { mutableIntStateOf(0) }
+    var wrongAttempt by remember { mutableStateOf(false) }
+    val mathChallenge = remember(challengeRound) { generateMathChallenge() }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -209,7 +251,7 @@ private fun AlarmRingScreen(
             )
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -221,7 +263,7 @@ private fun AlarmRingScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (isTest) {
                     Surface(
@@ -263,7 +305,7 @@ private fun AlarmRingScreen(
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(260.dp)
+                        .size(if (dismissChallenge == DismissChallenge.MATH) 210.dp else 260.dp)
                         .scale(pulseScale)
                         .background(
                             brush = Brush.radialGradient(
@@ -279,7 +321,7 @@ private fun AlarmRingScreen(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                     tonalElevation = 8.dp,
-                    modifier = Modifier.size(216.dp)
+                    modifier = Modifier.size(if (dismissChallenge == DismissChallenge.MATH) 176.dp else 216.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
@@ -288,7 +330,9 @@ private fun AlarmRingScreen(
                     ) {
                         Text(
                             text = formatted.mainText,
-                            style = MaterialTheme.typography.displayLarge.copy(fontSize = 58.sp),
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = if (dismissChallenge == DismissChallenge.MATH) 46.sp else 58.sp
+                            ),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -305,13 +349,13 @@ private fun AlarmRingScreen(
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 FilledTonalButton(
                     onClick = onSnooze,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(60.dp)
+                        .height(56.dp)
                         .testTag("ring_snooze_button"),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
@@ -331,28 +375,111 @@ private fun AlarmRingScreen(
                     )
                 }
 
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .testTag("ring_dismiss_button"),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AlarmOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.size(10.dp))
-                    Text(
-                        text = "Dismiss Alarm",
-                        style = MaterialTheme.typography.titleLarge
-                    )
+                if (dismissChallenge == DismissChallenge.MATH) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            1.dp,
+                            if (wrongAttempt) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ring_math_challenge_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Calculate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (wrongAttempt) "Try again to dismiss" else "Solve to dismiss",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (wrongAttempt) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+
+                            Text(
+                                text = mathChallenge.prompt,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                mathChallenge.choices.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        pair.forEach { option ->
+                                            Button(
+                                                onClick = {
+                                                    if (option == mathChallenge.answer) {
+                                                        onDismiss()
+                                                    } else {
+                                                        wrongAttempt = true
+                                                        challengeRound++
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(52.dp)
+                                                    .testTag("ring_math_option_$option"),
+                                                shape = RoundedCornerShape(16.dp)
+                                            ) {
+                                                Text(
+                                                    text = option.toString(),
+                                                    style = MaterialTheme.typography.titleLarge
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(68.dp)
+                            .testTag("ring_dismiss_button"),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AlarmOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            text = "Dismiss Alarm",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
                 }
             }
         }
