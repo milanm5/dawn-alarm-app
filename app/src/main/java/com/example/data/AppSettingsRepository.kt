@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -15,9 +16,39 @@ private val Context.dawnSettingsDataStore: DataStore<Preferences> by preferences
     name = "dawn_settings"
 )
 
+enum class MainThemeColor(val wireName: String, val label: String) {
+    DEFAULT("default", "Default"),
+    OBSIDIAN("obsidian", "Obsidian"),
+    MIDNIGHT("midnight", "Midnight"),
+    FOREST("forest", "Forest"),
+    PLUM("plum", "Dusk"),
+    ALABASTER("alabaster", "Daylight");
+
+    companion object {
+        fun fromWire(value: String?): MainThemeColor =
+            entries.firstOrNull { it.wireName == value } ?: DEFAULT
+    }
+}
+
+enum class AccentColor(val wireName: String, val label: String) {
+    AMBER("amber", "Amber"),
+    CORAL("coral", "Coral"),
+    TEAL("teal", "Teal"),
+    COBALT("cobalt", "Cobalt"),
+    EMERALD("emerald", "Emerald"),
+    LAVENDER("lavender", "Lavender");
+
+    companion object {
+        fun fromWire(value: String?): AccentColor =
+            entries.firstOrNull { it.wireName == value } ?: AMBER
+    }
+}
+
 data class AppSettings(
     val preAlarmNotificationEnabled: Boolean = true,
-    val preAlarmLeadMinutes: Int = DEFAULT_PRE_ALARM_LEAD_MINUTES
+    val preAlarmLeadMinutes: Int = DEFAULT_PRE_ALARM_LEAD_MINUTES,
+    val mainThemeColor: MainThemeColor = MainThemeColor.DEFAULT,
+    val accentColor: AccentColor = AccentColor.AMBER
 ) {
     companion object {
         const val DEFAULT_PRE_ALARM_LEAD_MINUTES = 30
@@ -26,7 +57,7 @@ data class AppSettings(
     }
 }
 
-class AppSettingsRepository(private val context: Context) {
+class AppSettingsRepository(context: Context) {
 
     private val dataStore = context.dawnSettingsDataStore
 
@@ -38,7 +69,9 @@ class AppSettingsRepository(private val context: Context) {
                 .coerceIn(
                     AppSettings.MIN_PRE_ALARM_LEAD_MINUTES,
                     AppSettings.MAX_PRE_ALARM_LEAD_MINUTES
-                )
+                ),
+            mainThemeColor = MainThemeColor.fromWire(prefs[KEY_MAIN_THEME_COLOR]),
+            accentColor = AccentColor.fromWire(prefs[KEY_ACCENT_COLOR])
         )
     }
 
@@ -60,8 +93,29 @@ class AppSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setMainThemeColor(color: MainThemeColor) {
+        dataStore.edit { prefs ->
+            prefs[KEY_MAIN_THEME_COLOR] = color.wireName
+        }
+    }
+
+    suspend fun setAccentColor(color: AccentColor) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ACCENT_COLOR] = color.wireName
+        }
+    }
+
+    suspend fun resetThemeDefaults() {
+        dataStore.edit { prefs ->
+            prefs[KEY_MAIN_THEME_COLOR] = MainThemeColor.DEFAULT.wireName
+            prefs[KEY_ACCENT_COLOR] = AccentColor.AMBER.wireName
+        }
+    }
+
     private companion object {
         val KEY_PRE_ALARM_ENABLED = booleanPreferencesKey("pre_alarm_notification_enabled")
         val KEY_PRE_ALARM_LEAD_MINUTES = intPreferencesKey("pre_alarm_lead_minutes")
+        val KEY_MAIN_THEME_COLOR = stringPreferencesKey("main_theme_color")
+        val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
     }
 }

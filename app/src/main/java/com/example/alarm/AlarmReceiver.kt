@@ -60,7 +60,8 @@ class AlarmReceiver : BroadcastReceiver() {
                             alarm = alarm,
                             occurrenceMillis = occurrenceMillis,
                             leadMinutes = leadMinutes,
-                            isPreview = false
+                            isPreview = false,
+                            accentColor = settings.accentColor
                         )
                     } finally {
                         pendingResult.finish()

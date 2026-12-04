@@ -58,4 +58,9 @@
     <string name="settings_lead_time_title">Notify before alarm</string>
     <string name="settings_preview_title">Notification Preview</string>
     <string name="settings_preview_send">Preview in Status Bar</string>
+    <string name="settings_theme_title">Theme &amp; App Icon</string>
+    <string name="settings_theme_desc">Customize app colors and update the launcher icon</string>
+    <string name="settings_main_theme_title">Main theme color</string>
+    <string name="settings_accent_color_title">Accent color</string>
+    <string name="settings_theme_reset">Reset</string>
 </resources>

@@ -13,8 +13,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AccentColor
 import com.example.data.AlarmEntity
 import com.example.data.AlarmTimeCalculator
+import com.example.ui.theme.accentNotificationArgb
 
 object PreAlarmNotificationHelper {
 
@@ -43,7 +45,8 @@ object PreAlarmNotificationHelper {
         alarm: AlarmEntity,
         occurrenceMillis: Long,
         leadMinutes: Int,
-        isPreview: Boolean = false
+        isPreview: Boolean = false,
+        accentColor: AccentColor = AccentColor.AMBER
     ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -93,6 +96,7 @@ object PreAlarmNotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setColor(accentNotificationArgb(accentColor))
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

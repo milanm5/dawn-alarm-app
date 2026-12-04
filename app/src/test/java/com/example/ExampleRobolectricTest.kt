@@ -201,4 +201,64 @@ class ExampleRobolectricTest {
         repository.toggleAlarm(alarmId, false)
         assertTrue(shadowNm.allNotifications.isEmpty())
     }
+
+    @Test
+    fun settingsRepository_persistsThemeAndAccentPreferences() = runTest {
+        val initial = settingsRepository.getSettingsOnce()
+        assertEquals(com.example.data.MainThemeColor.DEFAULT, initial.mainThemeColor)
+        assertEquals(com.example.data.AccentColor.AMBER, initial.accentColor)
+
+        settingsRepository.setMainThemeColor(com.example.data.MainThemeColor.MIDNIGHT)
+        settingsRepository.setAccentColor(com.example.data.AccentColor.TEAL)
+
+        val updated = settingsRepository.getSettingsOnce()
+        assertEquals(com.example.data.MainThemeColor.MIDNIGHT, updated.mainThemeColor)
+        assertEquals(com.example.data.AccentColor.TEAL, updated.accentColor)
+
+        settingsRepository.resetThemeDefaults()
+        val reset = settingsRepository.getSettingsOnce()
+        assertEquals(com.example.data.MainThemeColor.DEFAULT, reset.mainThemeColor)
+        assertEquals(com.example.data.AccentColor.AMBER, reset.accentColor)
+    }
+
+    @Test
+    fun appIconManager_syncLauncherIconUpdatesComponentEnabledSetting() {
+        val pm = context.packageManager
+        com.example.ui.theme.AppIconManager.syncLauncherIcon(
+            context = context,
+            mainThemeColor = com.example.data.MainThemeColor.MIDNIGHT,
+            accentColor = com.example.data.AccentColor.TEAL
+        )
+        val midnightTeal = android.content.ComponentName(
+            context.packageName,
+            "com.example.LauncherMidnightTeal"
+        )
+        val defaultAlias = android.content.ComponentName(
+            context.packageName,
+            com.example.ui.theme.AppIconManager.DEFAULT_ALIAS
+        )
+        assertEquals(
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            pm.getComponentEnabledSetting(midnightTeal)
+        )
+        assertEquals(
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            pm.getComponentEnabledSetting(defaultAlias)
+        )
+
+        // Restore default icon
+        com.example.ui.theme.AppIconManager.syncLauncherIcon(
+            context = context,
+            mainThemeColor = com.example.data.MainThemeColor.DEFAULT,
+            accentColor = com.example.data.AccentColor.AMBER
+        )
+        assertEquals(
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            pm.getComponentEnabledSetting(defaultAlias)
+        )
+        assertEquals(
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            pm.getComponentEnabledSetting(midnightTeal)
+        )
+    }
 }

@@ -61,8 +61,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.DawnApplication
 import com.example.data.AlarmTimeCalculator
+import com.example.data.AppSettings
 import com.example.ui.theme.DawnTheme
 import kotlinx.coroutines.delay
 import java.util.Calendar
@@ -93,9 +97,16 @@ class AlarmRingActivity : ComponentActivity() {
         val soundTitle = intent.getStringExtra(AlarmService.EXTRA_TEST_SOUND_TITLE).orEmpty().ifBlank { "Dawn Horizon" }
         val snoozeMinutes = intent.getIntExtra(AlarmService.EXTRA_TEST_SNOOZE, 10)
         val isTest = intent.getBooleanExtra(AlarmService.EXTRA_IS_TEST, false)
+        val settingsRepo = (applicationContext as DawnApplication).settingsRepository
 
         setContent {
-            DawnTheme(darkTheme = true) {
+            val settings by settingsRepo.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = AppSettings()
+            )
+            DawnTheme(
+                mainThemeColor = settings.mainThemeColor,
+                accentColor = settings.accentColor
+            ) {
                 AlarmRingScreen(
                     label = label,
                     soundTitle = soundTitle,

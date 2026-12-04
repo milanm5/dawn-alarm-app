@@ -10,11 +10,13 @@ import com.example.DawnApplication
 import com.example.alarm.AlarmService
 import com.example.alarm.PreAlarmNotificationHelper
 import com.example.alarm.SoundPreviewPlayer
+import com.example.data.AccentColor
 import com.example.data.AlarmEntity
 import com.example.data.AlarmSoundOption
 import com.example.data.AlarmTimeCalculator
 import com.example.data.AppSettings
 import com.example.data.CustomSoundEntity
+import com.example.data.MainThemeColor
 import com.example.data.SoundCatalog
 import com.example.data.SoundSource
 import kotlinx.coroutines.delay
@@ -256,6 +258,38 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMainThemeColor(color: MainThemeColor) {
+        viewModelScope.launch {
+            settingsRepository.setMainThemeColor(color)
+            val latest = settingsRepository.getSettingsOnce()
+            dawnApp.markLauncherIconPending(
+                mainThemeColor = latest.mainThemeColor,
+                accentColor = latest.accentColor
+            )
+        }
+    }
+
+    fun setAccentColor(color: AccentColor) {
+        viewModelScope.launch {
+            settingsRepository.setAccentColor(color)
+            val latest = settingsRepository.getSettingsOnce()
+            dawnApp.markLauncherIconPending(
+                mainThemeColor = latest.mainThemeColor,
+                accentColor = latest.accentColor
+            )
+        }
+    }
+
+    fun resetThemeDefaults() {
+        viewModelScope.launch {
+            settingsRepository.resetThemeDefaults()
+            dawnApp.markLauncherIconPending(
+                mainThemeColor = MainThemeColor.DEFAULT,
+                accentColor = AccentColor.AMBER
+            )
+        }
+    }
+
     fun sendPreviewPreAlarmNotification() {
         val state = uiState.value
         val next = state.nextAlarm
@@ -279,7 +313,8 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
             alarm = targetAlarm,
             occurrenceMillis = occurrenceMillis,
             leadMinutes = state.appSettings.preAlarmLeadMinutes,
-            isPreview = true
+            isPreview = true,
+            accentColor = state.appSettings.accentColor
         )
         viewModelScope.launch {
             if (posted) {

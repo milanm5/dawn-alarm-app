@@ -118,5 +118,34 @@ class ExampleUnitTest {
         val defaults = com.example.data.AppSettings()
         assertTrue(defaults.preAlarmNotificationEnabled)
         assertEquals(30, defaults.preAlarmLeadMinutes)
+        assertEquals(com.example.data.MainThemeColor.DEFAULT, defaults.mainThemeColor)
+        assertEquals(com.example.data.AccentColor.AMBER, defaults.accentColor)
+    }
+
+    @Test
+    fun appIconManager_mapsAllThemeCombinationsToValidAliases() {
+        assertEquals(
+            com.example.ui.theme.AppIconManager.DEFAULT_ALIAS,
+            com.example.ui.theme.AppIconManager.aliasNameFor(
+                com.example.data.MainThemeColor.DEFAULT,
+                com.example.data.AccentColor.AMBER
+            )
+        )
+        assertEquals(
+            com.example.ui.theme.AppIconManager.DEFAULT_ALIAS,
+            com.example.ui.theme.AppIconManager.aliasNameFor(
+                com.example.data.MainThemeColor.OBSIDIAN,
+                com.example.data.AccentColor.AMBER
+            )
+        )
+        com.example.data.MainThemeColor.entries.forEach { main ->
+            com.example.data.AccentColor.entries.forEach { accent ->
+                val alias = com.example.ui.theme.AppIconManager.aliasNameFor(main, accent)
+                assertTrue(
+                    "Missing alias $alias for $main / $accent",
+                    alias in com.example.ui.theme.AppIconManager.allAliases
+                )
+            }
+        }
     }
 }

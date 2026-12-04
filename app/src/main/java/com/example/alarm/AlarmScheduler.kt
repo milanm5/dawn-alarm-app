@@ -76,7 +76,8 @@ class AlarmScheduler(private val context: Context) {
                     alarm = alarm,
                     occurrenceMillis = occurrenceMillis,
                     leadMinutes = remainingMinutes,
-                    isPreview = false
+                    isPreview = false,
+                    accentColor = settings.accentColor
                 )
             }
             return
